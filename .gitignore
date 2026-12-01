@@ -1,0 +1,17 @@
+# --- Secretos: NUNCA deben llegar al repositorio ---
+certificados.h
+credenciales.h
+*.pem
+*.key
+*.crt
+certs/
+Fase3_AWS_IoT_mTLS/clientes/AWS/*
+!Fase3_AWS_IoT_mTLS/clientes/AWS/.gitkeep
+# --- Basura de Python / sistema ---
+__pycache__/
+*.pyc
+.venv/
+Thumbs.db
+desktop.ini
+.DS_Store
+*.zip

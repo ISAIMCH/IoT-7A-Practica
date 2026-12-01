@@ -1,0 +1,16 @@
+=== RETO 1: LED integrado ===
+GET  /led          -> 2.05 Content     LED: OFF
+POST /led "ON"     -> 2.04 Changed     LED: ON
+   (mira la placa: el LED debe estar VERDE, 3 s)
+GET  /led          -> 2.05 Content     LED: ON
+POST /led "OFF"    -> 2.04 Changed     LED: OFF
+   (mira la placa: el LED debe estar APAGADO, 3 s)
+POST /led "BLINK"  -> 4.00 Bad Request Error: usa ON u OFF
+GET  /led          -> 2.05 Content     LED: OFF
+
+=== RETO 2: sensor interno ===
+GET  /sensor          -> 2.05 Content     Temp: 31.6 C
+GET  /sensor          -> 2.05 Content     Temp: 30.6 C
+GET  /sensor          -> 2.05 Content     Temp: 32.6 C
+GET  /sensor          -> 2.05 Content     Temp: 32.6 C
+GET  /sensor          -> 2.05 Content     Temp: 32.6 C

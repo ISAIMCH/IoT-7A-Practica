@@ -1,0 +1,20 @@
+=== P1: GET /sensor ===
+Código: 2.05 Content   Payload: Temp: 25.80 C   (0.58 s)
+   tipo=ACK  código=2.05 Content  MID=0x40E6  token=8d13  tamaño=21 bytes
+
+=== P2: POST /led  payload=ON ===
+Código: 2.05 Content   Payload: Estado: OK desde ESP32 CoAP Server   (0.32 s)
+   tipo=ACK  código=2.05 Content  MID=0x40E7  token=8d14  tamaño=42 bytes
+   -> Revisa el Monitor Serie: debe decir 'Payload recibido: ON'
+
+=== P3: GET /temperatura (ruta inexistente) ===
+Código: 4.04 Not Found   (0.05 s)
+   tipo=ACK  MID=0x0303  token=(vacío)  tamaño=7 bytes  bytes=60 84 03 03 c2 ff ff
+
+=== P4: GET /sensor x5 ===
+#  Temperatura     MID      Tiempo
+1  Temp: 28.60 C   0x40E8   0.25 s
+2  Temp: 28.00 C   0x40E9   0.01 s
+3  Temp: 29.70 C   0x40EA   0.01 s
+4  Temp: 26.80 C   0x40EB   0.08 s
+5  Temp: 25.40 C   0x40EC   0.09 s
