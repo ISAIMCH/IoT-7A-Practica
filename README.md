@@ -459,11 +459,87 @@ Decodificamos a mano la respuesta a `GET /sensor`:
 
 **Retos de la Fase 2:**
 
-| Reto | Estado |
-| :--- | :--- |
-| R1: alarma con umbrales persistentes (NVS + histéresis) | ⏳ Pendiente. Se puede adaptar sin material extra: la temperatura interna como variable y el LED RGB como actuador |
-| R2: red de 3 nodos con tablero y token `X-API-Key` | ⏳ Pendiente. El mecanismo del token está diseñado (pregunta 5 de la Fase 2), pero el reto requiere 3 placas |
-| R3: telemetría con búfer offline (*store-and-forward*) | ⏳ Pendiente. El diseño está descrito en la pregunta 6 de la Fase 2 |
+Los tres retos parten de la API ya construida: mismos endpoints, mismo JSON y la misma capa de percepción sin sensores externos.
+
+#### Reto 1: alarma automática con umbrales que sobreviven al reinicio
+
+**Adaptación.** La variable vigilada es la temperatura interna del chip (`temperatureRead()`). El actuador es el **LED RGB integrado**, que se pone **rojo** cuando hay alarma, en lugar de un buzzer o un relé.
+
+**Cómo se realiza:**
+1. **Guardar los umbrales en memoria no volátil.** Se usa la librería `Preferences` (NVS). En `setup()` se leen los valores guardados, con valores por defecto si no existen:
+   ```cpp
+   #include <Preferences.h>
+   Preferences prefs;
+   float tempMax, tempReset;               // umbral de disparo y de rearme
+
+   prefs.begin("umbrales", false);
+   tempMax   = prefs.getFloat("temp_max", 35.0);
+   tempReset = prefs.getFloat("temp_reset", 33.0);
+   ```
+2. **Nuevo endpoint `POST /api/umbrales`.** Recibe un JSON como `{"temp_max": 35, "temp_reset": 33}`. Antes de guardar valida que existan los campos y que `temp_reset < temp_max`; si no, responde **400**. Si todo está bien, guarda con `prefs.putFloat()` y responde **200** con los valores vigentes. Un `GET /api/umbrales` devuelve los valores actuales.
+3. **Vigilancia automática con histéresis.** En `loop()`, cada 2 s y con `millis()` (sin `delay()`), se compara la lectura:
+   ```cpp
+   if (!alarma && temperatura >= tempMax)        { alarma = true;  rgbLedWrite(RGB_BUILTIN, 64, 0, 0); registrarEvento("temp_max", temperatura); }
+   else if (alarma && temperatura <= tempReset)  { alarma = false; ponerLed(ledEncendido);            registrarEvento("rearme",   temperatura); }
+   ```
+   La alarma se enciende en `temp_max` y solo se apaga al bajar hasta `temp_reset`. Así el ruido de la lectura no hace parpadear el LED.
+4. **Nuevo endpoint `GET /api/eventos`.** Devuelve un arreglo circular con los últimos 20 eventos. Cada evento incluye el tipo (`temp_max` o `rearme`), el valor medido y el `uptime_s` del momento.
+5. **Prueba.**
+   1. Se fija un umbral cercano a la temperatura actual del chip, por ejemplo `{"temp_max": 33, "temp_reset": 31}`.
+   2. Se calienta el chip tocándolo con el dedo y se ve el LED cambiar a rojo.
+   3. Se consulta `/api/eventos`.
+   4. Se presiona **RST** y con `GET /api/umbrales` se comprueba que los umbrales **siguen guardados**.
+
+#### Reto 2: red de 3 nodos con tablero en Python y token
+
+**Adaptación.** Cada nodo es una ESP32-C6 con el mismo firmware. Solo cambia el nombre del dispositivo en el código (`esp32c6-mesa-01`, `-02` y `-03`).
+
+**Cómo se realiza:**
+1. **Proteger la API con token.** Se agrega una función `autorizado()` que se llama al inicio de cada handler:
+   ```cpp
+   const char* API_KEY = "clave-equipo";
+   bool autorizado() {
+     if (server.header("X-API-Key") == API_KEY) return true;
+     server.send(401, "application/json", "{\"error\":\"no autorizado\"}");
+     return false;
+   }
+   // en setup(): para que WebServer guarde el encabezado
+   const char* encabezados[] = {"X-API-Key"};
+   server.collectHeaders(encabezados, 1);
+   ```
+   Sin el encabezado, o con una clave incorrecta, el nodo responde **401** y no ejecuta nada. `cliente_api_c6.py` y `ejemplos_curl.txt` se actualizan para enviar `-H "X-API-Key: clave-equipo"`.
+2. **Tablero en Python con consultas en paralelo.** Con `concurrent.futures.ThreadPoolExecutor` se consulta `/api/sensores` de los 3 nodos al mismo tiempo, con `timeout=3`:
+   - si un nodo responde, se muestra su temperatura, RSSI y botón;
+   - si da *timeout* o error de conexión, se marca **"sin conexión"** y se conserva su última lectura con la etiqueta *desactualizada*;
+   - el ciclo se repite cada 5 s, así que el nodo se **reincorpora solo** cuando vuelve a responder.
+3. **Registro en CSV.** Cada lectura se agrega con `csv.writer` a `lecturas.csv` con fecha, hora, nodo y valores.
+4. **Prueba.**
+   1. Se arranca el tablero con los 3 nodos en línea.
+   2. A la mitad del monitoreo se desconecta uno: el tablero lo marca fuera de línea y sigue leyendo los otros dos.
+   3. Se reconecta el nodo y se ve cómo se reincorpora.
+   4. Se ejecuta `curl.exe -i http://<IP>/api/sensores` **sin token** para obtener el **401**.
+
+#### Reto 3: telemetría a la nube con búfer offline (*store-and-forward*)
+
+**Adaptación.** La plataforma en la nube es **ThingSpeak** (gratuita), con `field1` = temperatura, `field2` = RSSI y `field3` = botón.
+
+**Cómo se realiza:**
+1. **Envío periódico.** Cada 30 s, con `millis()`, la ESP32 toma una lectura y la intenta enviar con `HTTPClient` a `https://api.thingspeak.com/update` usando la *Write API Key* del canal.
+2. **Búfer circular local.** Si no hay Wi-Fi o la respuesta no es exitosa, la lectura se guarda en un búfer circular de **60 posiciones** (mínimo 50, como pide el reto):
+   ```cpp
+   struct Lectura { uint32_t id; time_t ts; float t; int rssi; bool boton; };
+   Lectura bufer[60];  int cabeza = 0, cantidad = 0;
+   ```
+   Cada lectura lleva un **identificador incremental** y una **marca de tiempo NTP**.
+3. **Reenvío en orden y sin duplicados.** Al recuperar la conexión se vacía el búfer **de la lectura más antigua a la más nueva**:
+   - se usa el endpoint *bulk update* de ThingSpeak, que acepta la marca de tiempo original (`created_at`), así cada dato queda en su hora real y no en la del reenvío;
+   - una lectura solo se borra del búfer cuando la nube confirma la recepción;
+   - el `id` evita contarla dos veces si se reintenta.
+4. **Gráfica del día.** El canal de ThingSpeak muestra las gráficas de temperatura y RSSI.
+5. **Prueba.**
+   1. Con la placa publicando, se apaga el hotspot durante 2 minutos. El Monitor Serie muestra cómo se acumulan las lecturas en el búfer.
+   2. Se vuelve a encender el hotspot y la placa reenvía las lecturas guardadas.
+   3. En la gráfica de ThingSpeak se comprueba que **el hueco se llenó** con las lecturas guardadas y que no hay puntos duplicados.
 
 ### 8.3 Fase 3: AWS IoT Core con mTLS
 
@@ -535,11 +611,63 @@ La placa publicó al menos 50 mensajes seguidos sin perder ninguno (el contador 
 
 **Retos de la Fase 3:**
 
-| Reto | Estado |
-| :--- | :--- |
-| R1: telemetría real con DHT22 | Adaptado: sin DHT22, la telemetría ya usa el sensor interno. Como pide la guía, solo cambiaría la línea de lectura de `publicarTelemetria()`; la nube no nota la diferencia |
-| R2: regla de IoT con alerta | ⏳ Pendiente |
-| R3: Device Shadow | ⏳ Pendiente |
+#### Reto 1: telemetría real (adaptación del DHT22)
+
+**Adaptación.** Sin DHT22, la lectura real es el **sensor interno del chip**, la misma capa de percepción de las fases 1 y 2.
+
+**Cómo se realiza.** En `publicarTelemetria()` solo cambia la línea que obtiene el valor:
+```cpp
+temperatureRead(),   // sensor interno (en la guía: dht.readTemperature())
+```
+Para tener un campo equivalente a la humedad se agrega `"rssi_dbm"`, que ya viene en el JSON. Todo lo demás se queda igual: el topic, el formato JSON, la política y el Test Client. **La nube no nota la diferencia**, y esa es la lección del reto. Las capturas de P1 y P2 ya muestran la telemetría con datos reales del chip (`temperatura_c` entre 30.1 y 32.1 °C).
+
+#### Reto 2: alerta automática con una Regla de IoT
+
+**Cómo se realiza:**
+1. En la consola: **Enrutamiento de mensajes → Reglas → Crear regla**, con el nombre `AlertaTemperatura_Mesa00`.
+2. Se escribe la sentencia SQL que escucha la telemetría del Thing y filtra por umbral:
+   ```sql
+   SELECT dispositivo, temperatura_c, contador, timestamp() AS ts
+   FROM 'esp32/ESP32_Mesa_00/telemetria'
+   WHERE temperatura_c > 31
+   ```
+3. Se agrega la acción **Volver a publicar en un tema de AWS IoT** (*Republish*) hacia `esp32/ESP32_Mesa_00/alertas`, con un **rol de IAM** que la consola crea al momento y que permite `iot:Publish` solo en ese topic.
+4. Como alternativa, se puede usar una acción **SNS** para recibir la alerta por correo, suscribiendo el correo al tema de SNS y confirmando la suscripción.
+5. **Prueba.**
+   1. Se baja el umbral cerca de la temperatura del chip para dispararla a propósito.
+   2. En el Test Client se suscribe a `esp32/ESP32_Mesa_00/alertas`.
+   3. Cada telemetría que supera el umbral genera un mensaje de alerta con la temperatura y el `ts`.
+   4. Se muestra la regla en la consola.
+
+La política del dispositivo **no cambia**: quien republica es la regla con su propio rol, no la ESP32.
+
+#### Reto 3: estado persistente con Device Shadow
+
+**Cómo se realiza:**
+1. **Permisos.** A `politica_aws_iot.json` se agregan los topics reservados del Shadow, siempre limitados al propio Thing:
+   ```json
+   { "Effect": "Allow", "Action": "iot:Publish",
+     "Resource": "arn:aws:iot:*:*:topic/$aws/things/${iot:Connection.Thing.ThingName}/shadow/*" },
+   { "Effect": "Allow", "Action": ["iot:Subscribe"],
+     "Resource": "arn:aws:iot:*:*:topicfilter/$aws/things/${iot:Connection.Thing.ThingName}/shadow/*" },
+   { "Effect": "Allow", "Action": ["iot:Receive"],
+     "Resource": "arn:aws:iot:*:*:topic/$aws/things/${iot:Connection.Thing.ThingName}/shadow/*" }
+   ```
+2. **Reportar el estado.** Cada vez que el LED cambia, la ESP32 publica en `$aws/things/ESP32_Mesa_00/shadow/update`:
+   ```json
+   {"state":{"reported":{"led":true}}}
+   ```
+3. **Aplicar el estado deseado al reconectar.** Tras conectarse, la ESP32 se suscribe a:
+   - `$aws/things/ESP32_Mesa_00/shadow/get/accepted`
+   - `$aws/things/ESP32_Mesa_00/shadow/update/delta`
+
+   Luego publica un mensaje vacío en `.../shadow/get`. AWS responde con el documento completo. Si existe `state.desired.led`, la placa lo aplica al LED y lo reporta como `reported`, lo que elimina el *delta*. Durante la operación, cada mensaje en `update/delta` se aplica de la misma forma.
+4. **Búfer.** El documento del Shadow es más grande que la telemetría, así que se mantiene `setBufferSize(512)` y, si hace falta, se sube a 1024.
+5. **Prueba.**
+   1. Se apaga la placa.
+   2. En la consola (**Thing → Sombras de dispositivos → Sombra clásica → Editar**) se cambia el estado a `{"state":{"desired":{"led":true}}}`.
+   3. Se enciende la placa: al conectarse lee el `desired` y **arranca con el LED encendido** sin recibir ningún comando por MQTT.
+   4. En la consola, `reported` coincide con `desired`.
 
 ---
 
@@ -686,7 +814,7 @@ Estas son nuestras propuestas para mejorar las prácticas y el nodo:
 7. **Seguridad local.** Agregar `X-API-Key` (401) a la API y DTLS o OSCORE a CoAP, para que las fases 1 y 2 no queden totalmente abiertas.
 8. **Clientes con identidad propia en AWS.** Crear un Thing y un certificado distintos para `cliente_aws.py`, con su propia política, y así evitar la desconexión de la placa en P4.
 9. **Medición automatizada.** Un script que mida el tiempo de respuesta y el tamaño de los mensajes de las tres fases con las mismas condiciones y genere una tabla comparativa en CSV.
-10. **Completar los retos pendientes** (umbrales con NVS, búfer *store-and-forward*, Regla de IoT y Device Shadow). Todos se pueden adaptar al hardware integrado de la C6, salvo la red de 3 nodos.
+10. **Integrar los retos en un solo nodo.** Los umbrales con NVS, el búfer *store-and-forward*, la Regla de IoT y el Device Shadow se resuelven por separado, pero se pueden combinar: la alarma de la Fase 2 publicaría su estado en el Shadow, y la Regla de IoT avisaría a los demás nodos.
 
 ---
 
