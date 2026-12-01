@@ -830,10 +830,7 @@ La API REST me hizo ver la placa como un **servicio**. Con un contrato claro de 
 Para mí la fase de AWS fue la más exigente, pero también la que le dio sentido a todo. En las fases 1 y 2 cualquiera en la red podía leer o mandar comandos. Con mTLS, la placa tiene una identidad que nadie puede copiar sin su clave privada, y la prueba P5 demostró que la política bloquea incluso a quien tiene un certificado válido si intenta salirse de su topic. La telemetría segura en la nube es viable en una ESP32, a cambio de más memoria y de un reloj sincronizado.
 
 **Integrante 4.**
-Me quedo con la importancia de los detalles: el Token en CoAP, el búfer de 512 bytes y el *timeout* de 30 s en MQTT, la región de AWS. Ninguno aparece en el error que uno ve, y cada uno nos detuvo hasta que lo diagnosticamos cambiando una sola cosa a la vez. Integrar las tres tecnologías en un nodo es viable, pero exige documentar bien, y por eso este repositorio incluye la tabla de problemas reales.
-
-**Integrante 5.**
-Ver las tres fases juntas me ayudó a entender que no hay un protocolo "mejor": CoAP gana en consumo, REST en compatibilidad y MQTT con mTLS en seguridad y alcance. Un nodo real podría combinarlos, por ejemplo con CoAP o REST en la red local para diagnóstico y MQTT seguro hacia la nube para supervisión. También aprendí a tratar las credenciales con cuidado: una clave privada publicada, aunque sea "un ratito", obliga a revocar el certificado.
+Me quedo con la importancia de los detalles: el Token en CoAP, el búfer de 512 bytes y el *timeout* de 30 s en MQTT, la región de AWS. Ninguno aparece en el error que uno ve, y cada uno nos detuvo hasta que lo diagnosticamos cambiando una sola cosa a la vez. Ver las tres fases juntas también me ayudó a entender que no hay un protocolo "mejor": CoAP gana en consumo, REST en compatibilidad y MQTT con mTLS en seguridad y alcance. Un nodo real podría combinarlos, con CoAP o REST en la red local para diagnóstico y MQTT seguro hacia la nube para supervisión. Integrarlos es viable, pero exige documentar bien, y por eso este repositorio incluye la tabla de problemas reales.
 
 ---
 
