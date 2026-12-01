@@ -4,6 +4,7 @@
 División de Ingeniería en Tecnologías de la Información y Comunicaciones
 **Materia:** Internet de las Cosas · **Tema 4:** Integración de plataformas en la nube y seguridad en nodos IoT
 **Docente:** Mtro. Saúl Isaí Soto Ortiz · **Semestre:** 7
+**Integrantes:** Isai Montaño Chavez, Sebastian Perez Perez
 
 ---
 
